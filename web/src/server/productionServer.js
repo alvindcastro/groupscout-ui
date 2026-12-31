@@ -401,5 +401,10 @@ function normalizeConfigKey(key) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // As the first process of a container, node ignores these signals unless
+  // something handles them, and stopping would take until the timeout.
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.once(signal, () => process.exit(0));
+  }
   startProductionServer();
 }

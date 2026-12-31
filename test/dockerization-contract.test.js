@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const DOCKERFILE = new URL("../Dockerfile", import.meta.url);
 const DOCKERIGNORE = new URL("../.dockerignore", import.meta.url);
@@ -442,6 +446,26 @@ test("D4 public config and static assets reject browser-visible secrets", async 
   );
 });
 
+test("the production server stops at once when asked to", async (t) => {
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    const port = await freePort();
+    const server = spawn(process.execPath, [fileURLToPath(PRODUCTION_SERVER)], {
+      env: { PATH: process.env.PATH, NODE_ENV: "production", UI_PORT: String(port) },
+      stdio: "ignore"
+    });
+    t.after(() => server.kill("SIGKILL"));
+    const exit = once(server, "exit");
+    for (let tries = 0; !(await isUp(port)); tries += 1) {
+      assert.ok(tries < 100, "the server did not start");
+      await sleep(100);
+    }
+    server.kill(signal);
+    // Without a handler this would be [null, signal], and nothing as the
+    // first process of a container.
+    assert.deepEqual(await exit, [0, null]);
+  }
+});
+
 test("D4 Dockerfile adds a production target without baking production secrets", async () => {
   const [dockerfile, packageJsonSource] = await Promise.all([
     readFile(DOCKERFILE, "utf8"),
@@ -458,7 +482,9 @@ test("D4 Dockerfile adds a production target without baking production secrets",
   assert.match(productionStage, /^ENV NODE_ENV=production/m);
   assert.match(productionStage, /^EXPOSE 3000/m);
   assert.match(productionStage, /^HEALTHCHECK /m);
-  assert.match(productionStage, /^CMD \["npm", "run", "start:ui"\]$/m);
+  // npm is not in the runtime image, so the command is the one of start:ui.
+  assert.match(productionStage, /^CMD \["node", "web\/src\/server\/productionServer\.js"\]$/m);
+  assert.match(productionStage, /^RUN rm -rf \/usr\/local\/lib\/node_modules \/opt\/\*/m);
   assert.doesNotMatch(productionStage, /API_TOKEN|DATABASE_URL|POSTGRES_URL|SLACK|RESEND|SENDGRID|OPENAI|ANTHROPIC|CLAUDE|OLLAMA|UI_SESSION_SECRET/i);
 });
 
@@ -535,5 +561,22 @@ async function readDoc(t, url) {
     }
 
     throw error;
+  }
+}
+
+async function freePort() {
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address();
+  probe.close();
+  await once(probe, "close");
+  return port;
+}
+
+async function isUp(port) {
+  try {
+    return (await fetch(`http://127.0.0.1:${port}/healthz`)).ok;
+  } catch {
+    return false;
   }
 }
