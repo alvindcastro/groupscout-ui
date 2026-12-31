@@ -1,0 +1,6 @@
+# Values that scripts/check_personal_info.py may leave alone: a hash of the value and a reason.
+# Make a line with: printf %s "the value" | python3 scripts/check_personal_info.py --hash
+# Only for something that belongs to no person, or that was invented.
+5e7963f61d92d557 invented sales person in the demo data and tests
+6f2b5534fb3ee62e invented sales person in the demo data and tests
+523f5da62f792092 invented sales person in the demo data and tests
